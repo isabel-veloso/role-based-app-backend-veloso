@@ -155,7 +155,9 @@ function handleRouting() {
         if (hash === '#/accounts') renderAccountsList(); 
         if (hash === '#/departments') renderDepartments();
         if (hash === '#/employees') renderEmployeesTable(); 
-        if (hash === '#/requests') renderRequests(); 
+        if (hash === '#/requests' || hash === '#/admin-requests') {
+            renderRequests();
+        }
     }
 }
 
@@ -244,8 +246,7 @@ async function renderAccountsList() {
 
         tbody.innerHTML = serverUsers.map(acc => `
             <tr>
-                <td>${acc.username}</td>
-                <td>${acc.username}</td>
+                <td>${acc.firstName} ${acc.lastName}</td> <td>${acc.username}</td>
                 <td><span class="badge bg-info">${acc.role}</span></td>
                 <td>✅</td>
                 <td>
@@ -292,20 +293,77 @@ function renderEmployeesTable() {
 }
 
 function renderRequests() {
-    const tableContainer = document.getElementById('requests-table-container');
+    const title = document.getElementById('requests-page-title');
+    const tableHeader = document.getElementById('requests-table-header');
     const tableBody = document.getElementById('requests-table-body');
-    const myData = window.db.requests.filter(r => r.employeeEmail === currentUser.email);
-    
-    document.getElementById('empty-requests-view').style.display = myData.length === 0 ? 'block' : 'none';
-    tableContainer.style.display = myData.length === 0 ? 'none' : 'block';
+    const btnNew = document.getElementById('btn-new-request');
+    const container = document.getElementById('requests-table-container');
+    const emptyView = document.getElementById('empty-requests-view');
 
-    if (tableBody) {
-        tableBody.innerHTML = myData.map(req => {
-            const badge = req.status === 'Approved' ? 'bg-success' : req.status === 'Rejected' ? 'bg-danger' : 'bg-warning'; 
-            const items = req.items.map(i => `${i.name} (${i.qty})`).join(', ');
-            return `<tr><td>${req.date}</td><td>${req.type}</td><td><small>${items}</small></td>
-                    <td><span class="badge ${badge}">${req.status}</span></td></tr>`;
-        }).join('');
+    if (!currentUser || !tableBody) return;
+
+    const isAdmin = currentUser.role === 'admin';
+    
+    // 1. Adaptive UI
+    title.innerText = isAdmin ? "Manage User Requests" : "My Requests";
+    btnNew.style.display = isAdmin ? "none" : "block";
+
+    // 2. Adaptive Headers
+    tableHeader.innerHTML = `
+        ${isAdmin ? '<th>Employee</th>' : ''}
+        <th>Date</th>
+        <th>Type</th>
+        <th>Items</th>
+        <th>Status</th>
+        ${isAdmin ? '<th>Actions</th>' : ''}
+    `;
+
+    // 3. Filter Data (Using the local db for this prototype)
+    const displayData = isAdmin 
+        ? window.db.requests 
+        : window.db.requests.filter(r => r.employeeEmail === currentUser.email);
+
+    if (displayData.length === 0) {
+        container.style.display = 'none';
+        emptyView.style.display = 'block';
+        return;
+    }
+
+    container.style.display = 'block';
+    emptyView.style.display = 'none';
+
+    // 4. Render adaptive rows
+    tableBody.innerHTML = displayData.map(req => {
+        const items = req.items.map(i => `${i.name} (${i.qty})`).join(', ');
+        const badge = req.status === 'Approved' ? 'bg-success' : req.status === 'Rejected' ? 'bg-danger' : 'bg-warning text-dark';
+        
+        return `
+            <tr>
+                ${isAdmin ? `<td><strong>${req.employeeEmail}</strong></td>` : ''}
+                <td>${req.date}</td>
+                <td>${req.type}</td>
+                <td><small>${items}</small></td>
+                <td><span class="badge ${badge}">${req.status}</span></td>
+                ${isAdmin ? `
+                    <td>
+                        ${req.status === 'Pending' ? `
+                            <button class="btn btn-sm btn-success me-1" onclick="updateRequestStatus(${req.id}, 'Approved')">Approve</button>
+                            <button class="btn btn-sm btn-danger" onclick="updateRequestStatus(${req.id}, 'Rejected')">Reject</button>
+                        ` : '<span class="text-muted small">Processed</span>'}
+                    </td>
+                ` : ''}
+            </tr>`;
+    }).join('');
+}
+
+
+function updateRequestStatus(id, newStatus) {
+    const req = window.db.requests.find(r => r.id === id);
+    if (req) {
+        req.status = newStatus;
+        saveToStorage(); // Sync to localStorage
+        renderRequests(); // Refresh the UI
+        showToast(`Request ${newStatus}!`, "info");
     }
 }
 
@@ -487,9 +545,8 @@ if (regForm) {
             const data = await response.json();
 
             if (response.ok) {
-                // ... rest of your code ...
-                showToast("Registration successful!", "success");
-                navigateTo('#/verify-email'); 
+                showToast("User created on Server!", "success");
+                renderAccountsList(); // This fetches the new list from the server
             } else {
                 showToast('Registration failed: ' + data.error, "danger");
             }
@@ -500,34 +557,58 @@ if (regForm) {
 }
 
 // --- Account Form ---
+// --- Account Form (Admin Add/Edit) ---
 const accForm = document.getElementById('account-form');
 if (accForm) {
-    accForm.addEventListener('submit', (e) => {
+    accForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const editingId = e.target.dataset.editingId;
-        const email = document.getElementById('acc-email').value;
 
-        const accountData = {
-            firstName: document.getElementById('acc-firstname').value,
-            lastName: document.getElementById('acc-lastname').value,
-            email: email,
-            role: document.getElementById('acc-role').value,
-            verified: document.getElementById('acc-verified').checked,
-            password: document.getElementById('acc-password').value || "Password123!"
-        };
+        // DATA PREPARATION
+        const firstName = document.getElementById('acc-firstname').value;
+        const lastName = document.getElementById('acc-lastname').value;
+        const emailValue = document.getElementById('acc-email').value;
+        const passwordValue = document.getElementById('acc-password').value || "Password123!";
+        const roleValue = document.getElementById('acc-role').value;
 
         if (editingId) {
+            // Local Edit Logic (Keep as is for now)
             const index = window.db.accounts.findIndex(a => a.id == editingId);
-            window.db.accounts[index] = { ...window.db.accounts[index], ...accountData };
-            showToast("Account updated!", "success");
+            window.db.accounts[index] = { ...window.db.accounts[index], firstName, lastName, email: emailValue, role: roleValue };
+            saveToStorage();
+            showToast("Account updated locally!", "success");
+            renderAccountsList();
+            toggleAccountForm();
         } else {
-            if (window.db.accounts.find(a => a.email === email)) return showToast("Email exists!", "danger");
-            window.db.accounts.push({ id: Date.now(), ...accountData });
-            showToast("Account created!", "success");
+            // CREATE NEW USER ON SERVER
+            try {
+                const response = await fetch('http://localhost:3000/api/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ 
+                        username: emailValue,   // MUST be 'username' for server.js
+                        password: passwordValue,
+                        firstName: firstName,
+                        lastName: lastName,
+                        role: roleValue 
+                    })
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    showToast("User created on Server!", "success");
+                    // Important: Reset form and hide it
+                    toggleAccountForm();
+                    // Refresh the table so it fetches the new list from the server
+                    await renderAccountsList(); 
+                } else {
+                    showToast("Error: " + data.error, "danger");
+                }
+            } catch (err) {
+                showToast("Network error: Is the server running?", "danger");
+            }
         }
-        saveToStorage();
-        renderAccountsList();
-        toggleAccountForm();
     });
 }
 

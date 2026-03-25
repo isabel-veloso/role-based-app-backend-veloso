@@ -30,8 +30,6 @@ if (users[0].password === '' || !users[0].password.includes('$2a$')) {
     users[1].password = bcrypt.hashSync('Password123!', 10);
 }
 
-//Helper: Hash password (run once to generate hashes)
-//console.log(bcrypt.hashSync('admin123' 10)); //Use this to generate real hashes
 
 
 //AUTH Routes 
